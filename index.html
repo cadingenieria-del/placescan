@@ -1,0 +1,1025 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="theme-color" content="#0a0e1a"/>
+<title>PlaceScan — Vigilancia Vehicular</title>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Barlow+Condensed:wght@300;600;800&display=swap" rel="stylesheet"/>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<style>
+  :root {
+    --bg: #0a0e1a;
+    --surface: #111827;
+    --panel: #161d2e;
+    --border: #1e2d45;
+    --accent: #00e5ff;
+    --accent2: #ff3d71;
+    --warn: #ffaa00;
+    --ok: #00e096;
+    --text: #c8d6e5;
+    --dim: #4a5568;
+    --font-mono: 'Share Tech Mono', monospace;
+    --font-ui: 'Barlow Condensed', sans-serif;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-ui);
+    min-height: 100dvh;
+    overflow-x: hidden;
+    letter-spacing: 0.02em;
+  }
+
+  /* ── HEADER ── */
+  header {
+    position: sticky; top: 0; z-index: 100;
+    background: linear-gradient(180deg, #0a0e1a 80%, transparent);
+    padding: 12px 16px 8px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .logo {
+    font-size: 22px; font-weight: 800; letter-spacing: 0.08em;
+    color: var(--accent);
+    text-transform: uppercase;
+    text-shadow: 0 0 20px rgba(0,229,255,0.5);
+  }
+  .logo span { color: var(--accent2); }
+  #status-badge {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 4px 10px;
+    border-radius: 20px;
+    border: 1px solid var(--dim);
+    background: var(--surface);
+    color: var(--dim);
+    transition: all 0.3s;
+  }
+  #status-badge.active { border-color: var(--ok); color: var(--ok); background: rgba(0,224,150,0.08); }
+  #status-badge.alert  { border-color: var(--accent2); color: var(--accent2); background: rgba(255,61,113,0.12); animation: pulse-border 0.5s infinite; }
+
+  @keyframes pulse-border { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+  /* ── TABS ── */
+  .tabs {
+    display: flex; border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    position: sticky; top: 52px; z-index: 99;
+  }
+  .tab {
+    flex: 1; padding: 12px 8px; text-align: center;
+    font-size: 13px; font-weight: 600; letter-spacing: 0.1em;
+    text-transform: uppercase; cursor: pointer;
+    color: var(--dim); border-bottom: 2px solid transparent;
+    transition: all 0.2s; user-select: none;
+  }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .tab-count {
+    display: inline-block; margin-left: 6px;
+    background: var(--accent2); color: #fff;
+    border-radius: 10px; font-size: 10px;
+    padding: 1px 6px; font-weight: 800;
+    vertical-align: middle;
+    opacity: 0; transition: opacity 0.2s;
+  }
+  .tab-count.visible { opacity: 1; }
+
+  /* ── PAGES ── */
+  .page { display: none; padding: 12px 14px 100px; }
+  .page.active { display: block; }
+
+  /* ── CAMERA ── */
+  .camera-wrap {
+    position: relative; width: 100%; border-radius: 12px; overflow: hidden;
+    background: #000; aspect-ratio: 4/3;
+    border: 1px solid var(--border);
+    box-shadow: 0 0 0 1px rgba(0,229,255,0.1), inset 0 0 40px rgba(0,0,0,0.8);
+  }
+  #video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #canvas { display: none; }
+
+  /* crosshair overlay */
+  .camera-overlay {
+    position: absolute; inset: 0; pointer-events: none;
+  }
+  .scan-box {
+    position: absolute; top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    width: 72%; height: 22%;
+    border: 2px solid var(--accent);
+    border-radius: 6px;
+    box-shadow: 0 0 0 9999px rgba(0,0,0,0.35), 0 0 20px rgba(0,229,255,0.3);
+  }
+  .scan-line {
+    position: absolute; left: 0; right: 0; height: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    animation: scan 2s linear infinite;
+    opacity: 0.7;
+  }
+  @keyframes scan { 0%{top:0} 100%{top:100%} }
+
+  .corner { position: absolute; width: 14px; height: 14px; }
+  .corner.tl { top: -2px; left: -2px; border-top: 3px solid var(--accent); border-left: 3px solid var(--accent); }
+  .corner.tr { top: -2px; right: -2px; border-top: 3px solid var(--accent); border-right: 3px solid var(--accent); }
+  .corner.bl { bottom: -2px; left: -2px; border-bottom: 3px solid var(--accent); border-left: 3px solid var(--accent); }
+  .corner.br { bottom: -2px; right: -2px; border-bottom: 3px solid var(--accent); border-right: 3px solid var(--accent); }
+
+  .fps-badge {
+    position: absolute; top: 8px; left: 10px;
+    font-family: var(--font-mono); font-size: 10px;
+    color: rgba(0,229,255,0.6); background: rgba(0,0,0,0.5);
+    padding: 2px 6px; border-radius: 4px;
+  }
+  .ocr-result-overlay {
+    position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%);
+    font-family: var(--font-mono); font-size: 18px; font-weight: bold;
+    color: #fff; background: rgba(0,0,0,0.7);
+    padding: 4px 16px; border-radius: 6px;
+    letter-spacing: 0.15em; min-width: 120px; text-align: center;
+    border: 1px solid rgba(255,255,255,0.2);
+    text-shadow: 0 0 10px rgba(0,229,255,0.8);
+    display: none;
+  }
+
+  /* ALERT FLASH */
+  #alert-flash {
+    display: none; position: fixed; inset: 0; z-index: 999;
+    pointer-events: none;
+  }
+  #alert-flash.show {
+    display: block;
+    animation: flash-alert 0.8s ease-out forwards;
+  }
+  @keyframes flash-alert {
+    0%   { background: rgba(255,61,113,0.5); }
+    100% { background: rgba(255,61,113,0); }
+  }
+
+  /* MATCH POPUP */
+  #match-popup {
+    display: none; position: fixed;
+    bottom: 80px; left: 50%; transform: translateX(-50%);
+    z-index: 998; width: calc(100% - 28px); max-width: 420px;
+    background: linear-gradient(135deg, #1a0a15, #2a0f1f);
+    border: 1.5px solid var(--accent2);
+    border-radius: 14px; padding: 16px 18px;
+    box-shadow: 0 8px 40px rgba(255,61,113,0.4);
+    animation: slide-up 0.3s ease-out;
+  }
+  @keyframes slide-up { from{transform:translateX(-50%) translateY(30px);opacity:0} to{transform:translateX(-50%) translateY(0);opacity:1} }
+  #match-popup .popup-title {
+    font-size: 11px; font-weight: 600; letter-spacing: 0.15em;
+    text-transform: uppercase; color: var(--accent2); margin-bottom: 8px;
+  }
+  #match-popup .popup-plate {
+    font-family: var(--font-mono); font-size: 34px; font-weight: bold;
+    letter-spacing: 0.2em; color: #fff;
+    text-shadow: 0 0 20px rgba(255,61,113,0.6);
+    line-height: 1;
+  }
+  #match-popup .popup-owner {
+    font-size: 16px; color: #ffb3c8; margin-top: 6px;
+    font-weight: 600;
+  }
+  #match-popup .popup-time {
+    font-family: var(--font-mono); font-size: 11px; color: var(--dim);
+    margin-top: 4px;
+  }
+  #match-popup .popup-close {
+    position: absolute; top: 10px; right: 12px;
+    font-size: 20px; color: var(--dim); cursor: pointer; padding: 4px;
+  }
+
+  /* ── CONTROLS ── */
+  .controls { margin-top: 12px; display: flex; gap: 8px; }
+  .btn {
+    flex: 1; padding: 13px 10px;
+    border: none; border-radius: 10px; cursor: pointer;
+    font-family: var(--font-ui); font-size: 14px; font-weight: 700;
+    letter-spacing: 0.08em; text-transform: uppercase;
+    transition: all 0.15s; user-select: none;
+  }
+  .btn-primary {
+    background: var(--accent); color: var(--bg);
+    box-shadow: 0 0 20px rgba(0,229,255,0.3);
+  }
+  .btn-primary:active { transform: scale(0.97); }
+  .btn-primary.running {
+    background: var(--accent2);
+    box-shadow: 0 0 20px rgba(255,61,113,0.3);
+  }
+  .btn-ghost {
+    background: var(--surface); color: var(--text);
+    border: 1px solid var(--border);
+  }
+  .btn-ghost:active { background: var(--panel); }
+  .btn-danger {
+    background: rgba(255,61,113,0.15); color: var(--accent2);
+    border: 1px solid rgba(255,61,113,0.3);
+  }
+
+  /* ── SECTION LABELS ── */
+  .section-label {
+    font-size: 11px; font-weight: 600; letter-spacing: 0.2em;
+    text-transform: uppercase; color: var(--dim);
+    margin: 18px 0 8px; padding-left: 2px;
+    border-left: 2px solid var(--accent); padding-left: 8px;
+  }
+
+  /* ── LIST EDITOR ── */
+  #list-editor {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; overflow: hidden;
+  }
+  .list-input-row {
+    display: flex; gap: 0; border-bottom: 1px solid var(--border);
+  }
+  .list-input-row input {
+    flex: 1; background: transparent; border: none; outline: none;
+    color: var(--text); font-family: var(--font-ui); font-size: 15px;
+    padding: 11px 12px;
+  }
+  .list-input-row input::placeholder { color: var(--dim); }
+  .list-input-row input.plate-inp { font-family: var(--font-mono); text-transform: uppercase; flex: 0 0 130px; border-right: 1px solid var(--border); letter-spacing: 0.1em; }
+  .add-btn {
+    padding: 0 16px; background: var(--accent); color: var(--bg);
+    border: none; font-size: 22px; cursor: pointer; font-weight: bold;
+    transition: background 0.15s;
+  }
+  .add-btn:active { background: var(--ok); }
+
+  .plate-list { max-height: 240px; overflow-y: auto; }
+  .plate-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 12px; border-bottom: 1px solid var(--border);
+    transition: background 0.15s;
+  }
+  .plate-item:last-child { border-bottom: none; }
+  .plate-item:active { background: rgba(255,255,255,0.03); }
+  .plate-item .p-num {
+    font-family: var(--font-mono); font-size: 15px; font-weight: bold;
+    color: var(--accent); letter-spacing: 0.12em; min-width: 90px;
+  }
+  .plate-item .p-owner { font-size: 14px; color: var(--text); flex: 1; padding-left: 10px; }
+  .plate-item .p-del {
+    width: 28px; height: 28px; border-radius: 50%;
+    background: rgba(255,61,113,0.1); border: 1px solid rgba(255,61,113,0.2);
+    color: var(--accent2); font-size: 14px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; flex-shrink: 0;
+  }
+  .empty-state {
+    padding: 24px; text-align: center; color: var(--dim);
+    font-size: 14px;
+  }
+
+  /* import/export row */
+  .io-row { display: flex; gap: 8px; margin-top: 10px; }
+  .io-row .btn { font-size: 12px; padding: 10px 8px; }
+
+  /* ── LOG ── */
+  .log-header {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 8px;
+  }
+  .log-stats {
+    display: flex; gap: 10px;
+  }
+  .stat-chip {
+    font-family: var(--font-mono); font-size: 11px;
+    padding: 4px 10px; border-radius: 20px;
+    background: var(--surface); border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .stat-chip span { color: var(--accent); font-weight: bold; }
+
+  #log-list { list-style: none; }
+  .log-item {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 12px; margin-bottom: 8px;
+    display: flex; align-items: center; gap: 12px;
+    animation: fadeIn 0.3s ease-out;
+  }
+  @keyframes fadeIn { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:none} }
+  .log-item.match-hit {
+    border-color: rgba(255,61,113,0.5);
+    background: linear-gradient(135deg, #1a0d15, #1a0a12);
+    box-shadow: 0 2px 12px rgba(255,61,113,0.15);
+  }
+  .log-dot {
+    width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+    background: var(--dim);
+  }
+  .log-item.match-hit .log-dot { background: var(--accent2); box-shadow: 0 0 6px rgba(255,61,113,0.8); }
+  .log-plate {
+    font-family: var(--font-mono); font-size: 16px; font-weight: bold;
+    letter-spacing: 0.12em; min-width: 80px;
+  }
+  .log-item.match-hit .log-plate { color: #fff; }
+  .log-meta { flex: 1; font-size: 12px; color: var(--dim); line-height: 1.4; }
+  .log-meta .log-owner { color: var(--warn); font-weight: 600; font-size: 13px; }
+  .log-time { font-family: var(--font-mono); font-size: 10px; color: var(--dim); text-align: right; }
+
+  /* ── SETTINGS ── */
+  .setting-row {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px 14px;
+    margin-bottom: 10px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .setting-row label { font-size: 14px; font-weight: 600; }
+  .setting-row small { font-size: 11px; color: var(--dim); display: block; margin-top: 2px; }
+  .toggle {
+    position: relative; width: 44px; height: 24px; flex-shrink: 0;
+  }
+  .toggle input { opacity: 0; width: 0; height: 0; }
+  .toggle-slider {
+    position: absolute; inset: 0; background: var(--border);
+    border-radius: 12px; cursor: pointer; transition: 0.2s;
+  }
+  .toggle-slider:before {
+    content: ''; position: absolute;
+    width: 18px; height: 18px; left: 3px; bottom: 3px;
+    background: var(--dim); border-radius: 50%; transition: 0.2s;
+  }
+  .toggle input:checked + .toggle-slider { background: var(--accent); }
+  .toggle input:checked + .toggle-slider:before { transform: translateX(20px); background: var(--bg); }
+
+  select {
+    background: var(--panel); color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 6px 10px; font-family: var(--font-ui); font-size: 13px;
+    outline: none;
+  }
+
+  /* scrollbar */
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  /* ── OCR loading ── */
+  #ocr-loading {
+    position: fixed; inset: 0; z-index: 500;
+    background: rgba(10,14,26,0.92);
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 16px;
+  }
+  .loader-ring {
+    width: 60px; height: 60px; border-radius: 50%;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent);
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #ocr-loading p { font-size: 13px; color: var(--dim); letter-spacing: 0.1em; }
+  #ocr-loading .pct { font-family: var(--font-mono); font-size: 28px; color: var(--accent); }
+
+  /* confidence bar */
+  .conf-bar-wrap { margin-top: 10px; }
+  .conf-bar-label { font-size: 11px; color: var(--dim); margin-bottom: 4px; display: flex; justify-content: space-between; }
+  .conf-bar-bg { background: var(--border); height: 4px; border-radius: 2px; }
+  .conf-bar-fill { height: 4px; border-radius: 2px; background: var(--accent); transition: width 0.4s; }
+</style>
+</head>
+<body>
+
+<!-- ALERT FLASH -->
+<div id="alert-flash"></div>
+
+<!-- MATCH POPUP -->
+<div id="match-popup">
+  <span class="popup-close" onclick="closePopup()">✕</span>
+  <div class="popup-title">⚠ MATRÍCULA DETECTADA EN LISTADO</div>
+  <div class="popup-plate" id="pp-plate"></div>
+  <div class="popup-owner" id="pp-owner"></div>
+  <div class="popup-time" id="pp-time"></div>
+</div>
+
+<!-- OCR LOADING -->
+<div id="ocr-loading">
+  <div class="loader-ring"></div>
+  <div class="pct" id="ocr-pct">0%</div>
+  <p>INICIALIZANDO MOTOR OCR…</p>
+</div>
+
+<header>
+  <div class="logo">Place<span>Scan</span></div>
+  <div id="status-badge">INACTIVO</div>
+</header>
+
+<div class="tabs">
+  <div class="tab active" onclick="showPage('cam',this)">📷 Cámara</div>
+  <div class="tab" onclick="showPage('list',this)">📋 Listado <span class="tab-count" id="list-count">0</span></div>
+  <div class="tab" onclick="showPage('log',this)">📜 Registro <span class="tab-count" id="log-count">0</span></div>
+  <div class="tab" onclick="showPage('cfg',this)">⚙ Config</div>
+</div>
+
+<!-- ── PAGE: CÁMARA ── -->
+<div class="page active" id="page-cam">
+  <div class="camera-wrap">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="canvas"></canvas>
+    <div class="camera-overlay">
+      <div class="scan-box">
+        <div class="scan-line"></div>
+        <div class="corner tl"></div><div class="corner tr"></div>
+        <div class="corner bl"></div><div class="corner br"></div>
+      </div>
+    </div>
+    <div class="fps-badge" id="fps-badge">OCR: --</div>
+    <div class="ocr-result-overlay" id="ocr-overlay"></div>
+  </div>
+
+  <div class="controls">
+    <button class="btn btn-primary" id="btn-scan" onclick="toggleScan()">▶ INICIAR</button>
+    <button class="btn btn-ghost" onclick="switchCamera()">🔄 Cam</button>
+  </div>
+
+  <div class="conf-bar-wrap" id="conf-wrap" style="display:none">
+    <div class="conf-bar-label"><span>Confianza OCR</span><span id="conf-pct">0%</span></div>
+    <div class="conf-bar-bg"><div class="conf-bar-fill" id="conf-fill" style="width:0%"></div></div>
+  </div>
+
+  <div class="section-label">Última detección</div>
+  <div id="last-det" style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px;font-family:var(--font-mono);font-size:18px;color:var(--dim);letter-spacing:0.1em;text-align:center;">
+    — — — — — —
+  </div>
+</div>
+
+<!-- ── PAGE: LISTADO ── -->
+<div class="page" id="page-list">
+  <div class="section-label">Agregar matrícula</div>
+  <div id="list-editor">
+    <div class="list-input-row">
+      <input class="plate-inp" id="inp-plate" type="text" maxlength="10" placeholder="ABC·123"/>
+      <input id="inp-owner" type="text" placeholder="Propietario / nota" style="flex:1"/>
+      <button class="add-btn" onclick="addPlate()">+</button>
+    </div>
+    <div class="plate-list" id="plate-list">
+      <div class="empty-state">Sin matrículas en el listado</div>
+    </div>
+  </div>
+
+  <div class="io-row">
+    <button class="btn btn-ghost" style="font-size:12px" onclick="importCSV()">📂 Importar CSV</button>
+    <button class="btn btn-ghost" style="font-size:12px" onclick="exportCSV()">💾 Exportar CSV</button>
+    <button class="btn btn-danger" style="font-size:12px" onclick="clearList()">🗑 Limpiar</button>
+  </div>
+  <input type="file" id="csv-input" accept=".csv,.txt" style="display:none" onchange="handleCSV(event)"/>
+
+  <div class="section-label" style="margin-top:16px">Formato CSV</div>
+  <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:12px;font-family:var(--font-mono);font-size:12px;color:var(--dim);line-height:1.8">
+    PLACA,PROPIETARIO<br>
+    ABC123,Juan Pérez<br>
+    XYZ789,Empresa SA
+  </div>
+</div>
+
+<!-- ── PAGE: REGISTRO ── -->
+<div class="page" id="page-log">
+  <div class="log-header">
+    <div class="log-stats">
+      <div class="stat-chip">Total: <span id="stat-total">0</span></div>
+      <div class="stat-chip">Alertas: <span id="stat-alerts" style="color:var(--accent2)">0</span></div>
+    </div>
+    <div style="display:flex;gap:8px">
+      <button class="btn btn-ghost" style="font-size:11px;padding:7px 10px" onclick="exportLog()">💾 TXT</button>
+      <button class="btn btn-danger" style="font-size:11px;padding:7px 10px" onclick="clearLog()">🗑</button>
+    </div>
+  </div>
+  <ul id="log-list"><li class="empty-state">Sin registros aún</li></ul>
+</div>
+
+<!-- ── PAGE: CONFIG ── -->
+<div class="page" id="page-cfg">
+  <div class="section-label">Escáner</div>
+
+  <div class="setting-row">
+    <div>
+      <label>Intervalo de escaneo</label>
+      <small>Segundos entre cada análisis OCR</small>
+    </div>
+    <select id="cfg-interval">
+      <option value="1000">1 s</option>
+      <option value="2000" selected>2 s</option>
+      <option value="3000">3 s</option>
+      <option value="5000">5 s</option>
+    </select>
+  </div>
+
+  <div class="setting-row">
+    <div>
+      <label>Confianza mínima OCR</label>
+      <small>Descartar lecturas bajo este %</small>
+    </div>
+    <select id="cfg-conf">
+      <option value="30">30%</option>
+      <option value="50" selected>50%</option>
+      <option value="65">65%</option>
+      <option value="80">80%</option>
+    </select>
+  </div>
+
+  <div class="setting-row">
+    <div>
+      <label>Vibración en alerta</label>
+      <small>Vibrar al detectar matrícula del listado</small>
+    </div>
+    <label class="toggle">
+      <input type="checkbox" id="cfg-vib" checked/>
+      <span class="toggle-slider"></span>
+    </label>
+  </div>
+
+  <div class="setting-row">
+    <div>
+      <label>Sonido de alerta</label>
+      <small>Beep al encontrar coincidencia</small>
+    </div>
+    <label class="toggle">
+      <input type="checkbox" id="cfg-sound" checked/>
+      <span class="toggle-slider"></span>
+    </label>
+  </div>
+
+  <div class="setting-row">
+    <div>
+      <label>Registrar todas las placas</label>
+      <small>No solo las del listado</small>
+    </div>
+    <label class="toggle">
+      <input type="checkbox" id="cfg-logall" checked/>
+      <span class="toggle-slider"></span>
+    </label>
+  </div>
+
+  <div class="section-label">Sobre la app</div>
+  <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px;font-size:13px;color:var(--dim);line-height:1.8">
+    <b style="color:var(--text)">PlaceScan v1.0</b><br>
+    Motor OCR: Tesseract.js 5<br>
+    Funciona 100% offline en el navegador.<br>
+    No envía datos a ningún servidor.<br><br>
+    <b style="color:var(--warn)">Tip:</b> Agrega al escritorio como PWA para mejor rendimiento.
+  </div>
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════════
+// STATE
+// ═══════════════════════════════════════════════════════
+let worker = null;
+let scanning = false;
+let stream = null;
+let scanTimer = null;
+let facingMode = 'environment'; // rear camera
+let plateList = [];  // [{plate, owner}]
+let logEntries = []; // [{plate, owner|null, ts, match}]
+let alertCount = 0;
+let lastPlate = '';
+let recentlyAlerted = {};  // plate -> timestamp, to avoid spam
+const ALERT_COOLDOWN = 15000; // 15s before re-alerting same plate
+
+const video   = document.getElementById('video');
+const canvas  = document.getElementById('canvas');
+const ctx     = canvas.getContext('2d');
+const ocrOverlay = document.getElementById('ocr-overlay');
+
+// ═══════════════════════════════════════════════════════
+// INIT TESSERACT
+// ═══════════════════════════════════════════════════════
+async function initOCR() {
+  worker = await Tesseract.createWorker('eng', 1, {
+    logger: m => {
+      if (m.status === 'loading tesseract core') updateOCRLoading(10);
+      if (m.status === 'initializing tesseract') updateOCRLoading(30);
+      if (m.status === 'loading language traineddata') updateOCRLoading(55);
+      if (m.status === 'initializing api') updateOCRLoading(80);
+      if (m.status === 'recognizing text') updateOCRLoading(95);
+    }
+  });
+  // Optimise for license plates
+  await worker.setParameters({
+    tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-· ',
+    tessedit_pageseg_mode:   Tesseract.PSM.SINGLE_BLOCK,
+  });
+  document.getElementById('ocr-loading').style.display = 'none';
+}
+
+function updateOCRLoading(pct) {
+  document.getElementById('ocr-pct').textContent = pct + '%';
+}
+
+// ═══════════════════════════════════════════════════════
+// CAMERA
+// ═══════════════════════════════════════════════════════
+async function startCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode, width: { ideal: 1280 }, height: { ideal: 960 } }
+    });
+    video.srcObject = stream;
+  } catch(e) {
+    alert('No se pudo acceder a la cámara: ' + e.message);
+  }
+}
+
+function switchCamera() {
+  facingMode = facingMode === 'environment' ? 'user' : 'environment';
+  if (stream) startCamera();
+}
+
+// ═══════════════════════════════════════════════════════
+// SCAN LOOP
+// ═══════════════════════════════════════════════════════
+function toggleScan() {
+  if (!scanning) startScan();
+  else stopScan();
+}
+
+async function startScan() {
+  if (!stream) await startCamera();
+  scanning = true;
+  document.getElementById('btn-scan').textContent = '■ DETENER';
+  document.getElementById('btn-scan').classList.add('running');
+  setStatusBadge('ACTIVO', 'active');
+  document.getElementById('conf-wrap').style.display = 'block';
+  doScan();
+}
+
+function stopScan() {
+  scanning = false;
+  clearTimeout(scanTimer);
+  document.getElementById('btn-scan').textContent = '▶ INICIAR';
+  document.getElementById('btn-scan').classList.remove('running');
+  setStatusBadge('INACTIVO', '');
+  ocrOverlay.style.display = 'none';
+  document.getElementById('fps-badge').textContent = 'OCR: --';
+}
+
+async function doScan() {
+  if (!scanning) return;
+  const t0 = Date.now();
+
+  // Draw current video frame
+  canvas.width  = video.videoWidth  || 640;
+  canvas.height = video.videoHeight || 480;
+  ctx.drawImage(video, 0, 0);
+
+  // Crop to scan box region (center 72% wide, 22% tall)
+  const cw = canvas.width, ch = canvas.height;
+  const rx = cw * 0.14, ry = ch * 0.39;
+  const rw = cw * 0.72, rh = ch * 0.22;
+  const cropped = ctx.getImageData(rx, ry, rw, rh);
+
+  // Create small canvas for OCR
+  const tmp = document.createElement('canvas');
+  tmp.width = rw; tmp.height = rh;
+  const tc = tmp.getContext('2d');
+  tc.putImageData(cropped, 0, 0);
+
+  // Pre-process: grayscale + contrast boost
+  preprocess(tc, rw, rh);
+
+  try {
+    const { data } = await worker.recognize(tmp);
+    const raw = data.text.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const conf = Math.round(data.confidence);
+
+    // Update confidence bar
+    document.getElementById('conf-fill').style.width = conf + '%';
+    document.getElementById('conf-pct').textContent  = conf + '%';
+
+    const minConf = parseInt(document.getElementById('cfg-conf').value);
+    if (raw.length >= 4 && conf >= minConf) {
+      const plate = cleanPlate(raw);
+      if (plate) processPlate(plate, conf);
+    }
+
+    const elapsed = Date.now() - t0;
+    document.getElementById('fps-badge').textContent = `OCR: ${elapsed}ms`;
+  } catch(e) {}
+
+  const interval = parseInt(document.getElementById('cfg-interval').value);
+  scanTimer = setTimeout(doScan, interval);
+}
+
+function preprocess(tc, w, h) {
+  const id = tc.getImageData(0, 0, w, h);
+  const d = id.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const gray = 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2];
+    // contrast stretch
+    const val = Math.min(255, Math.max(0, (gray - 80) * 1.6));
+    d[i] = d[i+1] = d[i+2] = val;
+  }
+  tc.putImageData(id, 0, 0);
+}
+
+// Clean and normalize detected plate string
+function cleanPlate(raw) {
+  // Remove spaces, keep alphanumeric
+  let s = raw.replace(/\s+/g,'').replace(/[^A-Z0-9]/g,'');
+  if (s.length < 4 || s.length > 9) return null;
+  return s;
+}
+
+// ═══════════════════════════════════════════════════════
+// PROCESS DETECTED PLATE
+// ═══════════════════════════════════════════════════════
+function processPlate(plate, conf) {
+  // Show overlay
+  ocrOverlay.textContent = plate;
+  ocrOverlay.style.display = 'block';
+  document.getElementById('last-det').textContent = plate;
+  document.getElementById('last-det').style.color = 'var(--text)';
+
+  // Check against watch list
+  const match = plateList.find(p => normalize(p.plate) === normalize(plate));
+
+  // Log?
+  const logAll = document.getElementById('cfg-logall').checked;
+  if (match || logAll) {
+    addLogEntry(plate, match ? match.owner : null, !!match);
+  }
+
+  // Alert if match + cooldown not active
+  if (match) {
+    const now = Date.now();
+    if (!recentlyAlerted[plate] || now - recentlyAlerted[plate] > ALERT_COOLDOWN) {
+      recentlyAlerted[plate] = now;
+      triggerAlert(plate, match.owner);
+    }
+  }
+}
+
+function normalize(s) {
+  return s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+// ═══════════════════════════════════════════════════════
+// ALERT
+// ═══════════════════════════════════════════════════════
+function triggerAlert(plate, owner) {
+  // Flash
+  const flash = document.getElementById('alert-flash');
+  flash.classList.remove('show');
+  void flash.offsetWidth;
+  flash.classList.add('show');
+
+  // Popup
+  document.getElementById('pp-plate').textContent = formatPlate(plate);
+  document.getElementById('pp-owner').textContent = '👤 ' + owner;
+  document.getElementById('pp-time').textContent  = formatDateTime(new Date());
+  document.getElementById('match-popup').style.display = 'block';
+
+  setStatusBadge('¡ALERTA!', 'alert');
+  setTimeout(() => setStatusBadge('ACTIVO', 'active'), 4000);
+
+  // Sound
+  if (document.getElementById('cfg-sound').checked) playBeep();
+
+  // Vibration
+  if (document.getElementById('cfg-vib').checked && navigator.vibrate) {
+    navigator.vibrate([200, 100, 200, 100, 400]);
+  }
+}
+
+function closePopup() {
+  document.getElementById('match-popup').style.display = 'none';
+}
+
+function playBeep() {
+  try {
+    const ctx2 = new (window.AudioContext || window.webkitAudioContext)();
+    const sequence = [880, 0, 880, 0, 1320];
+    let t = ctx2.currentTime;
+    sequence.forEach(freq => {
+      if (freq > 0) {
+        const o = ctx2.createOscillator();
+        const g = ctx2.createGain();
+        o.connect(g); g.connect(ctx2.destination);
+        o.frequency.value = freq;
+        o.type = 'square';
+        g.gain.setValueAtTime(0.3, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+        o.start(t); o.stop(t + 0.15);
+      }
+      t += 0.2;
+    });
+  } catch(e) {}
+}
+
+// ═══════════════════════════════════════════════════════
+// LOG
+// ═══════════════════════════════════════════════════════
+function addLogEntry(plate, owner, isMatch) {
+  const entry = { plate, owner, ts: new Date(), match: isMatch };
+  logEntries.unshift(entry);
+  if (isMatch) alertCount++;
+
+  // Update UI
+  renderLog();
+  updateStats();
+
+  const cnt = document.getElementById('log-count');
+  cnt.textContent = logEntries.length;
+  cnt.classList.add('visible');
+}
+
+function renderLog() {
+  const ul = document.getElementById('log-list');
+  if (logEntries.length === 0) {
+    ul.innerHTML = '<li class="empty-state">Sin registros aún</li>';
+    return;
+  }
+  // Only re-render first item for performance
+  const entry = logEntries[0];
+  const li = document.createElement('li');
+  li.className = 'log-item' + (entry.match ? ' match-hit' : '');
+  li.innerHTML = `
+    <div class="log-dot"></div>
+    <div class="log-plate">${formatPlate(entry.plate)}</div>
+    <div class="log-meta">
+      ${entry.match ? `<div class="log-owner">👤 ${entry.owner}</div>` : ''}
+      <div>${entry.match ? '⚠ EN LISTADO' : 'Detectada'}</div>
+    </div>
+    <div class="log-time">${formatTime(entry.ts)}<br>${formatDate(entry.ts)}</div>
+  `;
+  // Insert at top
+  if (ul.firstChild && ul.firstChild.classList && ul.firstChild.classList.contains('empty-state')) {
+    ul.innerHTML = '';
+  }
+  ul.insertBefore(li, ul.firstChild);
+}
+
+function updateStats() {
+  document.getElementById('stat-total').textContent  = logEntries.length;
+  document.getElementById('stat-alerts').textContent = alertCount;
+}
+
+function clearLog() {
+  if (!confirm('¿Borrar todo el registro?')) return;
+  logEntries = []; alertCount = 0;
+  document.getElementById('log-list').innerHTML = '<li class="empty-state">Sin registros aún</li>';
+  document.getElementById('log-count').classList.remove('visible');
+  updateStats();
+}
+
+function exportLog() {
+  if (logEntries.length === 0) { alert('No hay registros para exportar.'); return; }
+  let txt = 'REPORTE PLACESCAN\n';
+  txt += '=================\n';
+  txt += `Generado: ${formatDateTime(new Date())}\n`;
+  txt += `Total detectadas: ${logEntries.length}  |  Alertas: ${alertCount}\n\n`;
+  txt += 'FECHA/HORA          MATRÍCULA   COINCIDENCIA  PROPIETARIO\n';
+  txt += '─'.repeat(65) + '\n';
+  [...logEntries].reverse().forEach(e => {
+    const dt  = formatDateTime(e.ts).padEnd(20);
+    const pl  = formatPlate(e.plate).padEnd(12);
+    const hit = (e.match ? '⚠ SÍ' : 'No').padEnd(14);
+    const own = e.owner || '—';
+    txt += `${dt}${pl}${hit}${own}\n`;
+  });
+  const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `placescan_${formatDate(new Date()).replace(/\//g,'-')}.txt`;
+  a.click();
+}
+
+// ═══════════════════════════════════════════════════════
+// PLATE LIST
+// ═══════════════════════════════════════════════════════
+function addPlate() {
+  const plate = document.getElementById('inp-plate').value.trim().toUpperCase().replace(/[^A-Z0-9]/g,'');
+  const owner = document.getElementById('inp-owner').value.trim() || 'Sin nombre';
+  if (plate.length < 3) { alert('Ingresa una matrícula válida.'); return; }
+  if (plateList.find(p => normalize(p.plate) === normalize(plate))) {
+    alert('Esta matrícula ya está en el listado.'); return;
+  }
+  plateList.push({ plate, owner });
+  document.getElementById('inp-plate').value = '';
+  document.getElementById('inp-owner').value = '';
+  renderPlateList();
+}
+
+document.getElementById('inp-plate').addEventListener('keydown', e => {
+  if (e.key === 'Enter') document.getElementById('inp-owner').focus();
+});
+document.getElementById('inp-owner').addEventListener('keydown', e => {
+  if (e.key === 'Enter') addPlate();
+});
+
+function deletePlate(idx) {
+  plateList.splice(idx, 1);
+  renderPlateList();
+}
+
+function renderPlateList() {
+  const ul = document.getElementById('plate-list');
+  const cnt = document.getElementById('list-count');
+  if (plateList.length === 0) {
+    ul.innerHTML = '<div class="empty-state">Sin matrículas en el listado</div>';
+    cnt.classList.remove('visible');
+    return;
+  }
+  ul.innerHTML = plateList.map((p, i) => `
+    <div class="plate-item">
+      <div class="p-num">${formatPlate(p.plate)}</div>
+      <div class="p-owner">${p.owner}</div>
+      <div class="p-del" onclick="deletePlate(${i})">✕</div>
+    </div>
+  `).join('');
+  cnt.textContent = plateList.length;
+  cnt.classList.add('visible');
+}
+
+function clearList() {
+  if (!confirm('¿Borrar todo el listado?')) return;
+  plateList = [];
+  renderPlateList();
+}
+
+function importCSV() { document.getElementById('csv-input').click(); }
+function handleCSV(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    const lines = ev.target.result.split('\n');
+    let added = 0;
+    lines.forEach(line => {
+      const parts = line.split(',');
+      if (parts.length >= 1) {
+        const plate = parts[0].trim().toUpperCase().replace(/[^A-Z0-9]/g,'');
+        const owner = (parts[1] || '').trim() || 'Sin nombre';
+        if (plate.length >= 3 && !plateList.find(p => normalize(p.plate) === normalize(plate))) {
+          plateList.push({ plate, owner }); added++;
+        }
+      }
+    });
+    renderPlateList();
+    alert(`Se importaron ${added} matrículas.`);
+  };
+  reader.readAsText(file);
+  e.target.value = '';
+}
+
+function exportCSV() {
+  if (plateList.length === 0) { alert('El listado está vacío.'); return; }
+  const csv = 'PLACA,PROPIETARIO\n' + plateList.map(p => `${p.plate},${p.owner}`).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'listado_placas.csv';
+  a.click();
+}
+
+// ═══════════════════════════════════════════════════════
+// UTILITIES
+// ═══════════════════════════════════════════════════════
+function showPage(id, tab) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.getElementById('page-' + id).classList.add('active');
+  tab.classList.add('active');
+}
+
+function setStatusBadge(text, cls) {
+  const b = document.getElementById('status-badge');
+  b.textContent = text;
+  b.className = '';
+  if (cls) b.classList.add(cls);
+}
+
+function formatPlate(p) {
+  // Format: AAA·123 or similar
+  return p;
+}
+
+function formatTime(d) {
+  return d.toTimeString().slice(0,8);
+}
+function formatDate(d) {
+  return d.toLocaleDateString('es-CL');
+}
+function formatDateTime(d) {
+  return formatDate(d) + ' ' + formatTime(d);
+}
+
+// ═══════════════════════════════════════════════════════
+// BOOT
+// ═══════════════════════════════════════════════════════
+(async () => {
+  await initOCR();
+  await startCamera();
+})();
+</script>
+</body>
+</html>
